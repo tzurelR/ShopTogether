@@ -58,7 +58,9 @@
 /* ⋮⋮ drag handle */
 .item-handle {
   flex: none; width: 36px; height: 44px; display: grid; place-items: center; color: var(--faint);
-  cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none;
+  cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  /* Vertical scrolling is allowed to start here; a short hold turns it into a drag instead. */
+  touch-action: pan-y;
 }
 .item-handle:active { color: var(--accent); }
 

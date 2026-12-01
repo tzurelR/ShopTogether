@@ -8,6 +8,13 @@ import "./ItemRow.css";
 const ACTION_WIDTH = 88; // the red Delete button revealed by a swipe
 const FULL_SWIPE = ACTION_WIDTH * 2.2; // swipe this far and let go = delete straight away
 const START_SWIPE = 10; // px of sideways movement before a touch counts as a swipe
+// On touch, the ⋮⋮ handle needs a short hold before it drags, so a scroll that happens to
+// start on it still scrolls. Moving further than HOLD_SLOP before the hold ends = a scroll.
+const HOLD_MS = 300;
+const HOLD_SLOP = 8;
+
+// While a touch drag is active the page must not scroll under the finger.
+const blockScroll = (e) => e.preventDefault();
 
 // Plain numbers read as "×2"; amounts with units ("1 kg") show as typed.
 const formatQty = (qty) => (/^\d+(?:[.,]\d+)?$/.test(qty) ? `×${qty}` : qty);
@@ -27,6 +34,65 @@ export default function ItemRow({ item, flash = false, note = "", lifted = null,
   const deleted = useRef(false);
   const drag = useRef(null); // { x, y, base, swiping }
   const justSwiped = useRef(false);
+  const hold = useRef(null); // touch on the handle: { x, y, timer, active, pointerId }
+
+  // Never leave the scroll block or a pending hold behind (e.g. the row disappears mid-drag).
+  useEffect(() => () => {
+    clearTimeout(hold.current?.timer);
+    window.removeEventListener("touchmove", blockScroll);
+  }, []);
+
+  function onHandleDown(e) {
+    e.stopPropagation(); // not a swipe
+    const el = e.currentTarget;
+    if (e.pointerType === "mouse") {
+      e.preventDefault();
+      el.setPointerCapture?.(e.pointerId);
+      onDragStart(item, e);
+      return;
+    }
+    const start = { clientX: e.clientX, clientY: e.clientY };
+    hold.current = {
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      timer: setTimeout(() => {
+        // Held still long enough: lift the row and take over from scrolling.
+        hold.current.active = true;
+        window.addEventListener("touchmove", blockScroll, { passive: false });
+        try {
+          el.setPointerCapture?.(e.pointerId);
+        } catch {
+          // The pointer may already be gone; the drag still works from move events.
+        }
+        onDragStart(item, start);
+      }, HOLD_MS),
+    };
+  }
+
+  function onHandleMove(e) {
+    const h = hold.current;
+    if (e.pointerType === "mouse" || h?.active) {
+      onDragMove?.(e);
+      return;
+    }
+    // Still deciding: moving before the hold ends means the finger is scrolling.
+    if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > HOLD_SLOP) {
+      clearTimeout(h.timer);
+      hold.current = null;
+    }
+  }
+
+  function onHandleEnd(e, cancelled = false) {
+    const h = hold.current;
+    hold.current = null;
+    if (e.pointerType !== "mouse") {
+      clearTimeout(h?.timer);
+      window.removeEventListener("touchmove", blockScroll);
+      if (!h?.active) return; // a tap or a scroll, never a drag
+    }
+    onDragEnd?.(e, cancelled ? { cancelled: true } : undefined);
+  }
 
   useEffect(() => {
     if (editing) inputRef.current?.focus();
@@ -205,16 +271,12 @@ export default function ItemRow({ item, flash = false, note = "", lifted = null,
               role="button"
               tabIndex={-1}
               aria-label={t("item.move", { text: item.text })}
-              // Its own gesture: no swipe, no scroll, no text selection while dragging.
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                onDragStart(item, e);
-              }}
-              onPointerMove={(e) => onDragMove?.(e)}
-              onPointerUp={(e) => onDragEnd?.(e)}
-              onPointerCancel={(e) => onDragEnd?.(e, { cancelled: true })}
+              // Mouse: drag at once. Touch: hold ⅓ s first, so scrolling over the handle still scrolls.
+              onPointerDown={onHandleDown}
+              onPointerMove={onHandleMove}
+              onPointerUp={(e) => onHandleEnd(e)}
+              onPointerCancel={(e) => onHandleEnd(e, true)}
+              onContextMenu={(e) => e.preventDefault()}
             >
               <Icon name="grip" size={18} />
             </span>
